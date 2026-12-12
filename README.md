@@ -6,6 +6,13 @@
 
 ![分镜编辑器](docs/images/storyboard-editor.png)
 
+## 下载
+
+- 源码与文档：<https://github.com/rickSF/tela-desktop-kit>
+- 增强层安装包：<https://github.com/rickSF/tela-desktop-kit/releases/latest>（`tela-desktop-kit-v1.0.0.zip`，约 770 KB）
+
+解压到已组装的整合包根目录，与 `bin`、`models` 同级，双击 `安装增强.bat`。
+
 ## 它解决什么
 
 - **中文 Windows 上 tela v0.5.19 启动即崩**：显卡上有中文名进程时，引擎读显存报 `Win32 error 1113`。本仓库提供幂等的原地补丁脚本。
