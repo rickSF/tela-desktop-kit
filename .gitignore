@@ -1,0 +1,6 @@
+.git
+dist/
+_kit-backup/
+*.zip
+*.orig
+!payload/bin/tela.exe
