@@ -3,8 +3,8 @@
 # Runs on every launch, so the bundle can be unzipped to any drive or folder:
 #   - rewrites the settings file (models/cache/output) from the current location
 #   - re-points absolute paths stored in old job records, so restored job cards still resolve
-#   - drops the cached engine state when it describes another folder or an outdated version,
-#     so the window re-reads the bundled engine (tela v0.5.19, already patched for Chinese Windows)
+#   - drops the cached engine state when it describes another folder,
+#     so the window re-reads the bundled external engine (tela v0.5.22 in <bundle>\bin)
 #   - skips the first-run wizard and keeps the engine update check off
 $ErrorActionPreference = 'Stop'
 $configDir = Join-Path $Root 'TelaDesktop\data\config'
@@ -48,14 +48,14 @@ if (-not $j['ui'].Contains('language')) { $j['ui']['language'] = 'zh-CN' }
 $p = Join-Path $Root 'TelaDesktop\data\config\instance.json'
 if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue }
 
-# 2) Drop the cached engine state if it still describes another folder or an outdated version.
+# 2) Drop the cached engine state if it still describes another folder (e.g. after moving the bundle).
 $state = Join-Path $Root 'TelaDesktop\data\engines\tela\state.json'
 if (Test-Path -LiteralPath $state) {
   $keep = $false
   try {
     $s = Get-Content -LiteralPath $state -Raw -Encoding UTF8 | ConvertFrom-Json
     $engineBin = Join-Path $Root 'bin'
-    if ($s.externalPath -eq $engineBin -and $s.active -eq '0.5.19' -and -not $s.lastCheck.updateAvailable) { $keep = $true }
+    if ($s.externalPath -eq $engineBin -and -not $s.lastCheck.updateAvailable) { $keep = $true }
   } catch { $keep = $false }
   if (-not $keep) { Remove-Item -LiteralPath $state -Force -ErrorAction SilentlyContinue }
 }

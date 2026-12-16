@@ -1,9 +1,9 @@
 ﻿param(
   [Parameter(Mandatory = $true)][string]$Root,
-  [switch]$SkipEnginePatch
+  [switch]$SkipEnginePatch   # kept for compatibility; engine check is read-only on v0.5.20+
 )
-# Applies the tela-desktop-kit overlay to an assembled bundle.
-# Idempotent: existing files are backed up once, index.html and the UI bundle are patched only if needed.
+# Applies the tela-desktop-kit overlay (v2.0.0, for tela v0.5.22 + Tela Desktop 0.11.x)
+# to an assembled bundle. Idempotent: overwritten files are backed up first.
 $ErrorActionPreference = 'Stop'
 
 function Say([string]$m) { Write-Host "[kit] $m" }
@@ -12,8 +12,11 @@ $Root = (Resolve-Path -LiteralPath $Root).Path
 $kit = Split-Path -Parent $PSScriptRoot
 $payload = Join-Path $kit 'payload'
 
-if (Get-Process -Name TelaDesktop -ErrorAction SilentlyContinue) {
-  Say 'Tela Desktop is running. Close the window first, then run this again.'
+$running = Get-Process -Name TelaDesktop -ErrorAction SilentlyContinue | Where-Object {
+  try { $_.Path -and $_.Path.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase) } catch { $false }
+}
+if ($running) {
+  Say 'Tela Desktop from this bundle is running. Close the window first, then run this again.'
   exit 1
 }
 if (-not (Test-Path -LiteralPath (Join-Path $Root 'bin'))) {
@@ -33,7 +36,7 @@ function Backup([string]$path) {
   Copy-Item -LiteralPath $path -Destination $dst -Force
 }
 
-# 1) Engine layout: old bundles ship the engine as bin\tela.exe. Move it aside so the shim can take that name.
+# 1) Engine layout: official release zips ship the engine as bin\tela.exe. Move it aside so the shim can take that name.
 $engine = Join-Path $Root 'bin\tela-engine.exe'
 $shimTarget = Join-Path $Root 'bin\tela.exe'
 if (-not (Test-Path -LiteralPath $engine) -and (Test-Path -LiteralPath $shimTarget)) {
@@ -45,71 +48,53 @@ if (-not (Test-Path -LiteralPath $engine) -and (Test-Path -LiteralPath $shimTarg
   }
 }
 if (-not (Test-Path -LiteralPath $engine)) {
-  Say "Engine not found: $engine. Put tela v0.5.19's engine there first."
+  Say "Engine not found: $engine. Put tela v0.5.22's tela.exe there as tela-engine.exe first."
   exit 1
 }
 
-# 2) Launcher shim
+# 2) Launcher shim (storyboard prompt-text rebuild + --prompt stripping + legacy inline storyboard)
 Backup $shimTarget
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $shimTarget) | Out-Null
 Copy-Item -LiteralPath (Join-Path $payload 'bin\tela.exe') -Destination $shimTarget -Force
-Say 'installed bin\tela.exe (launcher shim)'
+Say 'installed bin\tela.exe (launcher shim, v2)'
 
-# 3) Desktop UI assets and patches
+# 3) Desktop UI helper (Tela Desktop 0.11.x: queue detail "复用参数到工作台")
 $dist = Join-Path $Root 'TelaDesktop\_internal\web\dist'
 if (Test-Path -LiteralPath $dist) {
   $assets = Join-Path $dist 'assets'
   New-Item -ItemType Directory -Force -Path $assets | Out-Null
-  foreach ($f in 'tela-reuse.js', 'tela-storyboard-editor.js', 'tela-extra.css') {
-    $src = Join-Path $payload ("ui\" + $f)
-    $dst = Join-Path $assets $f
-    Backup $dst
-    Copy-Item -LiteralPath $src -Destination $dst -Force
+  # retire the 0.4.1-era patches if they are still lying around (dead on 0.11.x)
+  foreach ($old in 'tela-reuse.js', 'tela-storyboard-editor.js', 'tela-extra.css', 'index-DFv_vTQJ.js', 'index-D1xmHgWc.css') {
+    $p = Join-Path $assets $old
+    if (Test-Path -LiteralPath $p) {
+      Backup $p
+      Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+      Say ("removed legacy UI asset " + $old)
+    }
   }
-  Say 'installed UI assets'
+  $enh = Join-Path $assets 'tela-enhance-0110.js'
+  Backup $enh
+  Copy-Item -LiteralPath (Join-Path $payload 'ui\tela-enhance-0110.js') -Destination $enh -Force
+  Say 'installed assets\tela-enhance-0110.js'
 
   $index = Join-Path $dist 'index.html'
   if (Test-Path -LiteralPath $index) {
     $html = [IO.File]::ReadAllText($index)
-    $changed = $false
-    if ($html -notmatch 'tela-extra.css') {
-      $html = $html.Replace('</head>', '  <link rel="stylesheet" href="/assets/tela-extra.css">' + "`r`n  </head>")
-      $changed = $true
-    }
-    if ($html -notmatch 'tela-reuse.js') {
-      $html = $html.Replace('</head>', '  <script defer src="/assets/tela-reuse.js"></script>' + "`r`n  </head>")
-      $changed = $true
-    }
-    if ($html -notmatch 'tela-storyboard-editor.js') {
-      $html = $html.Replace('</head>', '  <script defer src="/assets/tela-storyboard-editor.js"></script>' + "`r`n  </head>")
-      $changed = $true
-    }
-    if ($changed) {
+    if ($html -notmatch 'tela-enhance-0110\.js') {
       Backup $index
+      if ($html -match '</body>') {
+        $html = [regex]::Replace($html, '</body>', '  <script src="/assets/tela-enhance-0110.js"></script>' + "`r`n  </body>", 1)
+      } else {
+        $html += "`r`n<script src=`"/assets/tela-enhance-0110.js`"></script>`r`n"
+      }
       [IO.File]::WriteAllText($index, $html, (New-Object System.Text.UTF8Encoding $false))
-      Say 'patched index.html'
+      Say 'patched index.html (tela-enhance-0110.js)'
+    } else {
+      Say 'index.html already references tela-enhance-0110.js'
     }
-  }
-
-  # Expose the workbench draft store used by the reuse and storyboard-editor scripts.
-  $bundles = Get-ChildItem -LiteralPath $assets -Filter 'index-*.js' -File | Where-Object { $_.Length -gt 300KB -and $_.Name -notlike '*.orig' }
-  foreach ($b in $bundles) {
-    $text = [IO.File]::ReadAllText($b.FullName)
-    if ($text -match '__telaDraftStore') { continue }
-    $anchor = '];function mb('
-    $pos = $text.IndexOf($anchor, [StringComparison]::Ordinal)
-    if ($pos -lt 0) {
-      Say ("UI bundle " + $b.Name + " has no known anchor; storyboard editor and reuse will not load. Tela Desktop 0.4.1 is the tested version.")
-      continue
-    }
-    $orig = $b.FullName + '.orig'
-    if (-not (Test-Path -LiteralPath $orig)) { Copy-Item -LiteralPath $b.FullName -Destination $orig -Force }
-    $text = $text.Insert($pos + 2, 'window.__telaDraftStore=Je;')
-    [IO.File]::WriteAllText($b.FullName, $text, (New-Object System.Text.UTF8Encoding $false))
-    Say ("patched " + $b.Name + " (draft store)")
   }
 } else {
-  Say 'TelaDesktop web dist not found; skipped UI patches'
+  Say 'TelaDesktop web dist not found; skipped UI helper (is Tela Desktop 0.11.x installed under <Root>\TelaDesktop?)'
 }
 
 # 4) Portable launcher script and maintenance scripts
@@ -125,6 +110,7 @@ foreach ($f in 'fix-engine.ps1', 'clean-for-share.ps1', 'tela-shim.cs') {
   Backup $dst
   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $f) -Destination $dst -Force
 }
+Copy-Item -LiteralPath (Join-Path $payload 'bin\tela.exe') -Destination (Join-Path $tools 'tela-shim.exe') -Force
 foreach ($f in '修复引擎.bat', '打包前清理.bat', '启动图形界面.bat') {
   $dst = Join-Path $Root $f
   if (Test-Path -LiteralPath $dst) { Backup $dst }
@@ -144,15 +130,17 @@ foreach ($rel in 'skills\tela-manju-bundle\SKILL.md', 'skills\tela-manju-bundle\
 }
 Say 'installed skills\tela-manju-bundle'
 
-# 6) Engine code page patch (v0.5.19 on Chinese Windows)
-if (-not $SkipEnginePatch) {
-  $fix = Join-Path $Root 'tools\fix-engine.ps1'
-  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fix
-  if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
+# 6) Engine check (v0.5.20+ needs no code page patch; only older engines get the legacy fix)
+$fix = Join-Path $Root 'tools\fix-engine.ps1'
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fix
+if ($LASTEXITCODE -ne 0) { Say 'engine check failed'; exit $LASTEXITCODE }
 
 # 7) Verify
 $ver = & $shimTarget --version 2>&1
 Say ("engine reports: " + ($ver -join ' '))
+try {
+  $reg = Get-ItemProperty -Path 'HKCU:\Software\TelaStudio' -ErrorAction SilentlyContinue
+  if ($reg -and $reg.Version) { Say ("Tela Desktop registry version: " + $reg.Version) }
+} catch { }
 Say ("Done. Backup: " + $backupDir)
-Say 'Next: double-click 启动图形界面.bat (or run 修复引擎.bat if the engine was replaced later).'
+Say 'Next: double-click 启动图形界面.bat. Queue detail now has "↺ 复用参数到工作台"; library has native 一键复现.'

@@ -1,15 +1,32 @@
-﻿# Re-apply the code page fix to the tela engine binaries (tela v0.5.19).
-# Official v0.5.19 embeds an activeCodePage=UTF-8 manifest entry, which makes the
-# process use code page 65001 while nvidia-smi still prints Chinese GPU process
-# names in code page 936. tela then fails with Win32 error 1113.
-# The manifest is plain text inside the (unsigned) exe, so this script blanks the
-# 100-byte element in place with spaces. The resource size is unchanged.
+﻿# Engine check / legacy code page fix for the tela engine in this bundle.
 #
+# tela v0.5.20 and later (the bundle ships v0.5.22, CUDA 13.4 build) fixed the
+# Chinese Windows startup crash upstream (upstream issues #260/#262): the exe no
+# longer embeds <activeCodePage>UTF-8</activeCodePage>, so NO patch is needed on
+# v0.5.20+ (Win32 error 1113 should not happen any more).
+#
+# This script therefore only verifies the bundled engine. If someone dropped in
+# an OLD engine (< 0.5.20) it still applies the old in-place manifest fix.
 # The bundle ships a thin launcher at bin\tela.exe and the real engine at
-# bin\tela-engine.exe, so both are checked/patchable. Older copies only have
-# bin\tela.exe as the engine itself.
+# bin\tela-engine.exe, so both are checked/patchable.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$shim = Join-Path $root 'bin\tela.exe'
+if (-not (Test-Path -LiteralPath $shim)) { Write-Host "bin\tela.exe not found: $shim"; exit 1 }
+$verText = ''
+try { $verText = (& $shim --version 2>&1 | Out-String).Trim() } catch { $verText = '' }
+Write-Host ("engine: " + $verText)
+$m = [regex]::Match($verText, '(\d+)\.(\d+)\.(\d+)')
+if ($m.Success) {
+  $maj = [int]$m.Groups[1].Value; $min = [int]$m.Groups[2].Value; $pat = [int]$m.Groups[3].Value
+  if ($maj -gt 0 -or $min -gt 5 -or ($min -eq 5 -and $pat -ge 20)) {
+    Write-Host 'OK: tela v0.5.20+ has the Chinese Windows fix upstream; no patch is needed.'
+    Write-Host '如果生成正常，不需要运行本脚本。'
+    exit 0
+  }
+  Write-Host ("old engine " + $m.Value + " detected; applying the legacy v0.5.19 code page fix...")
+}
+
 $targets = @(
   (Join-Path $root 'bin\tela-engine.exe'),
   (Join-Path $root 'bin\tela.exe')
@@ -40,4 +57,4 @@ foreach ($exe in $targets) {
   $patched++
 }
 if ($patched -eq 0) { Write-Host 'nothing to do' }
-& (Join-Path $root 'bin\tela.exe') --version
+& $shim --version
